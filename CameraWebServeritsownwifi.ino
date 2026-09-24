@@ -35,12 +35,17 @@ class MyServerCallbacks: public BLEServerCallbacks {
 };
 
 void startBLE() {
+  Serial.println("Initializing BLE Device...");
   BLEDevice::init(SAFE_PATH_DEVICE_NAME);
+  
+  Serial.println("Creating BLE Server...");
   pServer = BLEDevice::createServer();
   pServer->setCallbacks(new MyServerCallbacks());
 
+  Serial.println("Creating BLE Service...");
   BLEService *pService = pServer->createService(BLE_SERVICE_UUID);
 
+  Serial.println("Creating BLE Characteristic...");
   pCharacteristic = pService->createCharacteristic(
                       BLE_CHARACTERISTIC_UUID,
                       BLECharacteristic::PROPERTY_READ
@@ -52,14 +57,19 @@ void startBLE() {
            SAFE_PATH_NODE_ID, SAFE_PATH_DEVICE_NAME);
   pCharacteristic->setValue(bleData);
 
+  Serial.println("Starting BLE Service...");
   pService->start();
   
+  Serial.println("Configuring BLE Advertising...");
   BLEAdvertising *pAdvertising = BLEDevice::getAdvertising();
   pAdvertising->addServiceUUID(BLE_SERVICE_UUID);
   pAdvertising->setScanResponse(true);
   pAdvertising->setMinPreferred(0x06);  
   pAdvertising->setMinPreferred(0x12);
+  
+  Serial.println("Starting BLE Advertising...");
   BLEDevice::startAdvertising();
+  Serial.println("BLE Started successfully!");
 }
 
 //
@@ -104,8 +114,33 @@ void setupLedFlash(int pin);
 
 void setup() {
   Serial.begin(115200);
+  delay(2000); // Give the Serial Monitor time to connect!
   Serial.setDebugOutput(true);
   Serial.println();
+  Serial.println("--- SETUP STARTING ---");
+
+  Serial.println("Configuring Access Point...");
+  WiFi.mode(WIFI_AP);
+  WiFi.setSleep(false);
+  
+  if(!WiFi.softAP(ssid)) {
+    Serial.println("Failed to start AP");
+    while (true) {
+      delay(1000); // stop here if AP failed
+    }
+  }
+
+  // Set AP IP Address
+  IPAddress local_ip(192,168,4,1);
+  IPAddress gateway(192,168,4,1);
+  IPAddress subnet(255,255,255,0);
+  WiFi.softAPConfig(local_ip, gateway, subnet);
+  delay(500);
+  Serial.println("Access Point started");
+  
+  // Initialize BLE SECOND
+  Serial.println("Starting BLE early...");
+  startBLE();
 
   camera_config_t config;
   config.ledc_channel = LEDC_CHANNEL_0;
@@ -127,24 +162,21 @@ void setup() {
   config.pin_pwdn = PWDN_GPIO_NUM;
   config.pin_reset = RESET_GPIO_NUM;
   config.xclk_freq_hz = 20000000;
-  config.frame_size = FRAMESIZE_UXGA;
+  config.frame_size = FRAMESIZE_SVGA; // Reduced from UXGA to save DRAM DMA buffers
   config.pixel_format = PIXFORMAT_JPEG; // for streaming
-  //config.pixel_format = PIXFORMAT_RGB565; // for face detection/recognition
   config.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
   config.fb_location = CAMERA_FB_IN_PSRAM;
   config.jpeg_quality = 12;
   config.fb_count = 1;
   
-  // if PSRAM IC present, init with UXGA resolution and higher JPEG quality
-  //                      for larger pre-allocated frame buffer.
   if(config.pixel_format == PIXFORMAT_JPEG){
     if(psramFound()){
       config.jpeg_quality = 10;
-      config.fb_count = 2;
+      config.fb_count = 1; // Reduced from 2 to save PSRAM/DRAM
+      config.frame_size = FRAMESIZE_SVGA; // Reduced from UXGA
       config.grab_mode = CAMERA_GRAB_LATEST;
     } else {
-      // Limit the frame size when PSRAM is not available
-      config.frame_size = FRAMESIZE_SVGA;
+      config.frame_size = FRAMESIZE_VGA; // Reduced from SVGA
       config.fb_location = CAMERA_FB_IN_DRAM;
     }
   } else {
@@ -160,12 +192,13 @@ void setup() {
   pinMode(14, INPUT_PULLUP);
 #endif
 
-  // camera init
+  Serial.println("Initializing camera...");
   esp_err_t err = esp_camera_init(&config);
   if (err != ESP_OK) {
-    Serial.printf("Camera init failed with error 0x%x", err);
+    Serial.printf("Camera init failed with error 0x%x\n", err);
     return;
   }
+  Serial.println("Camera initialized successfully.");
 
   sensor_t * s = esp_camera_sensor_get();
   // initial sensors are flipped vertically and colors are a bit saturated
@@ -193,33 +226,8 @@ void setup() {
   setupLedFlash(LED_GPIO_NUM);
 #endif
 
-  // Configure as Access Point
-  WiFi.mode(WIFI_AP);
-  WiFi.setSleep(false);
-  
-  // Set AP IP Address
-  IPAddress local_ip(192,168,4,1);
-  IPAddress gateway(192,168,4,1);
-  IPAddress subnet(255,255,255,0);
-  WiFi.softAPConfig(local_ip, gateway, subnet);
-  
-  // Start Access Point
-  if(!WiFi.softAP(ssid, password)) {
-    Serial.println("Failed to start AP");
-    while (true) {
-      delay(1000); // stop here if AP failed
-    }
-  }
-  
-  // Wait for AP to be ready
-  delay(500);
-  
-  Serial.println("");
-  Serial.println("Access Point started");
   IPAddress actualIP = WiFi.softAPIP();
-  
-  // Start BLE
-  startBLE();
+
   
   Serial.println("Starting camera server...");
   startCameraServer();
